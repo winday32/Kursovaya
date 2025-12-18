@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>АРМ руководителя автосалона</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <div class="login-card" id="login-card">
+      <h2>Вход в систему</h2>
+      <label>Логин</label>
+      <input type="text" id="login-input" placeholder="admin">
+      <label>Пароль</label>
+      <input type="password" id="password-input" placeholder="••••••••">
+      <button id="login-button">Войти</button>
+      <div class="error" id="login-error"></div>
+    </div>
+
+    <div class="main" id="main-view" style="display:none;">
+      <header>
+        <h1>Автосалон — рабочее место руководителя</h1>
+        <button id="logout-button">Выйти</button>
+      </header>
+
+      <section class="filters">
+        <h3>Фильтры</h3>
+        <input type="text" id="filter-country" placeholder="Страна">
+        <input type="text" id="filter-brand" placeholder="Марка">
+        <input type="number" id="filter-year-from" placeholder="Год от">
+        <input type="number" id="filter-year-to" placeholder="Год до">
+        <select id="filter-available">
+          <option value="">Наличие (все)</option>
+          <option value="true">В наличии</option>
+          <option value="false">Нет в наличии</option>
+        </select>
+        <button id="apply-filters">Применить</button>
+      </section>
+
+      <section class="cars">
+        <div class="cars-header">
+          <h3>Список автомобилей</h3>
+          <button id="add-car-button">Добавить автомобиль</button>
+        </div>
+        <table id="cars-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Название</th>
+              <th>Марка</th>
+              <th>Модель</th>
+              <th>Страна</th>
+              <th>Год</th>
+              <th>Цена</th>
+              <th>VIN</th>
+              <th>Наличие</th>
+              <th>Действия</th>
+            </tr>
+          </thead>
+          <tbody>
+          </tbody>
+        </table>
+        <div class="error" id="cars-error"></div>
+      </section>
+
+      <div class="modal" id="car-modal" style="display:none;">
+        <div class="modal-content">
+          <h3 id="car-modal-title">Автомобиль</h3>
+          <label>Название</label>
+          <input type="text" id="car-name">
+          <label>Марка</label>
+          <input type="text" id="car-brand">
+          <label>Модель</label>
+          <input type="text" id="car-model">
+          <label>Страна</label>
+          <input type="text" id="car-country">
+          <label>Год</label>
+          <input type="number" id="car-year">
+          <label>Цена</label>
+          <input type="number" id="car-price" step="0.01">
+          <label>VIN</label>
+          <input type="text" id="car-vin">
+          <label>
+            <input type="checkbox" id="car-available">
+            В наличии
+          </label>
+          <div class="modal-actions">
+            <button id="car-save-button">Сохранить</button>
+            <button id="car-cancel-button">Отмена</button>
+          </div>
+          <div class="error" id="car-modal-error"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
+
+

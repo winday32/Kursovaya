@@ -1,0 +1,32 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: autosalon
+      POSTGRES_PASSWORD: autosalon_pass
+      POSTGRES_DB: autosalon_db
+    ports:
+      - "55432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+  app:
+    build: .
+    depends_on:
+      - db
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: autosalon_db
+      DB_USER: autosalon
+      DB_PASSWORD: autosalon_pass
+    ports:
+      - "8080:8080"
+
+volumes:
+  db_data:
+
+
