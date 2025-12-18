@@ -1,5 +1,6 @@
 /*
- * Упрощенная cpp-httplib библиотека для C++
+ * Упрощённая HTTP-библиотека для C++ (cpp-httplib)
+ * Версия для базового HTTP-сервера (без SSL)
  */
 
 #pragma once
@@ -35,9 +36,8 @@
 
 namespace httplib {
 
-// Вспомогательные функции (утилиты)
+// Вспомогательные функции
 namespace detail {
-// Кросс-платформенное закрытие сокета
 inline int close_socket(int sock) {
 #ifndef _WIN32
   return close(sock);
@@ -46,17 +46,33 @@ inline int close_socket(int sock) {
 #endif
 }
 
-// Декодирование URL-кодированных строк (например, %20 → пробел)
+// Проверка, является ли символ hex-цифрой (0-9, A-F, a-f)
+inline bool is_hex(char c) {
+  return ('0' <= c && c <= '9') || ('A' <= c && c <= 'F') ||
+         ('a' <= c && c <= 'f');
+}
+
+// Конвертация hex-символа в число
+inline unsigned char from_hex(char c) {
+  if ('0' <= c && c <= '9') return c - '0';
+  if ('A' <= c && c <= 'F') return c - 'A' + 10;
+  if ('a' <= c && c <= 'f') return c - 'a' + 10;
+  return 0;
+}
+
+// Декодирование URL-кодированных строк
 inline std::string url_decode(const std::string &s) {
   std::string result;
   for (size_t i = 0; i < s.size(); ++i) {
     if (s[i] == '%' && i + 2 < s.size() && is_hex(s[i + 1]) &&
         is_hex(s[i + 2])) {
+      // Декодируем %XX последовательность
       unsigned char high = from_hex(s[i + 1]);
       unsigned char low = from_hex(s[i + 2]);
       result += static_cast<char>(high * 16 + low);
       i += 2;
     } else if (s[i] == '+') {
+      // + в URL означает пробел
       result += ' ';
     } else {
       result += s[i];
@@ -74,7 +90,7 @@ inline std::string trim(const std::string &s) {
   return std::string(start, end);
 }
 
-// Разделение строки по разделителю (например, "a,b,c" → ["a","b","c"])
+// Разделение строки по разделителю
 inline void split(const std::string &s, std::vector<std::string> &out,
                   char delim) {
   std::stringstream ss(s);
@@ -84,22 +100,36 @@ inline void split(const std::string &s, std::vector<std::string> &out,
   }
 }
 
+// Приведение строки к нижнему регистру
+inline std::string to_lower(const std::string &s) {
+  std::string out = s;
+  std::transform(out.begin(), out.end(), out.begin(),
+                 [](unsigned char c) { return std::tolower(c); });
+  return out;
+}
+
+// Проверка, начинается ли строка с указанного префикса
+inline bool starts_with(const std::string &s, const std::string &prefix) {
+  return s.rfind(prefix, 0) == 0;
+}
 } // namespace detail
 
-// Структура для входящего HTTP-запроса
+// Структура входящего HTTP-запроса
 struct Request {
-  std::string method;           // "GET", "POST", и т.д.
-  std::string path;             // "/api/cars", "/login"
+  std::string method;           // GET, POST, PUT, DELETE
+  std::string path;             // URL путь (/api/cars)
   std::string body;             // Тело запроса (для POST/PUT)
   std::map<std::string, std::string> headers;     // HTTP-заголовки
   std::multimap<std::string, std::string> params; // Query-параметры (?key=value)
-  std::map<std::string, std::string> cookies;     // Куки из заголовка Cookie
+  std::map<std::string, std::string> cookies;     // Куки
   std::smatch matches;          // Результаты сопоставления с регуляркой
 
-  // Вспомогательные методы для доступа к данным
+  // Проверка наличия query-параметра
   bool has_param(const std::string &key) const {
     return params.find(key) != params.end();
   }
+  
+  // Получение значения query-параметра
   std::string get_param_value(const std::string &key) const {
     auto it = params.find(key);
     if (it != params.end()) return it->second;
@@ -107,24 +137,25 @@ struct Request {
   }
 };
 
-// Структура для исходящего HTTP-ответа
+// Структура исходящего HTTP-ответа
 struct Response {
-  int status = 200;                         // Код состояния (200 OK, 404 Not Found)
-  std::string body;                         // Тело ответа (HTML, JSON)
-  std::multimap<std::string, std::string> headers; // HTTP-заголовки ответа
+  int status = 200;                         // HTTP статус код
+  std::string body;                         // Тело ответа
+  std::multimap<std::string, std::string> headers; // Заголовки ответа
 
+  // Добавление заголовка
   void set_header(const std::string &key, const std::string &val) {
     headers.emplace(key, val);
   }
 
-  // Установка тела ответа с автоматическим указанием Content-Type
+  // Установка тела ответа с Content-Type
   void set_content(const std::string &s, const std::string &content_type) {
     body = s;
     set_header("Content-Type", content_type);
   }
 };
 
-// Тип для функции-обработчика запросов
+// Тип функции-обработчика запросов
 using Handler = std::function<void(const Request &, Response &)>;
 
 // Основной класс HTTP-сервера
@@ -148,25 +179,25 @@ public:
 
   // Настройка отдачи статических файлов
   void set_mount_point(const std::string &mount, const std::string &dir) {
-    mount_dir_ = dir;      // Физическая папка на диске
-    mount_path_ = mount;   // URL-префикс (например, "/")
+    mount_dir_ = dir;    // Физическая папка на диске
+    mount_path_ = mount; // URL-префикс
   }
 
-  // Запуск сервера на указанном хосте и порту
+  // Запуск сервера
   bool listen(const std::string &host, int port);
 
 private:
-  // Пара: регулярное выражение для пути + функция-обработчик
+  // Пара: регулярное выражение для пути + обработчик
   using RegexHandler = std::pair<std::regex, Handler>;
   std::vector<RegexHandler> get_handlers_;
   std::vector<RegexHandler> post_handlers_;
   std::vector<RegexHandler> put_handlers_;
   std::vector<RegexHandler> delete_handlers_;
 
-  std::string mount_dir_;   // Папка со статическими файлами
-  std::string mount_path_;  // URL-префикс для статики
+  std::string mount_dir_;   // Директория со статическими файлами
+  std::string mount_path_;  // Префикс URL для статики
 
-  // Основной цикл обработки запроса
+  // Приватные методы обработки запросов
   bool process_request(int sock);
   bool read_request_line(std::istream &strm, Request &req);
   bool read_headers(std::istream &strm, Request &req);
@@ -174,67 +205,67 @@ private:
   bool handle_file_request(const Request &req, Response &res);
   void write_response(int sock, const Response &res);
 
-  // Поиск подходящего обработчика по пути
+  // Маршрутизация запроса к обработчику
   bool routing(const Request &req, Response &res,
                const std::vector<RegexHandler> &handlers);
 };
 
 // Реализация метода listen - запуск сервера
 inline bool Server::listen(const std::string &host, int port) {
-  // 1. Создание TCP-сокета
+  // Создание TCP-сокета
   int server_sock = socket(AF_INET, SOCK_STREAM, 0);
   if (server_sock < 0) {
     std::cerr << "socket error\n";
     return false;
   }
 
-  // Разрешить повторное использование порта (для быстрого перезапуска)
+  // Разрешение повторного использования порта
   int opt = 1;
   setsockopt(server_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
 
-  // 2. Настройка адреса сервера
+  // Настройка адреса сервера
   sockaddr_in svr{};
-  svr.sin_family = AF_INET;                 // IPv4
-  svr.sin_port = htons(port);               // Порт (преобразуем в сетевой порядок)
-  svr.sin_addr.s_addr = INADDR_ANY;         // Принимать соединения на все интерфейсы
+  svr.sin_family = AF_INET;
+  svr.sin_port = htons(port);
+  svr.sin_addr.s_addr = INADDR_ANY;
   if (!host.empty()) {
-    svr.sin_addr.s_addr = inet_addr(host.c_str()); // Или конкретный IP
+    svr.sin_addr.s_addr = inet_addr(host.c_str());
   }
 
-  // 3. Привязка сокета к порту
+  // Привязка сокета к порту
   if (bind(server_sock, reinterpret_cast<sockaddr *>(&svr), sizeof(svr)) < 0) {
     std::cerr << "bind error\n";
     detail::close_socket(server_sock);
     return false;
   }
   
-  // 4. Начало прослушивания порта (очередь на 10 подключений)
+  // Начало прослушивания
   if (::listen(server_sock, 10) < 0) {
     std::cerr << "listen error\n";
     detail::close_socket(server_sock);
     return false;
   }
 
-  // 5. Основной цикл сервера
+  // Основной цикл сервера
   while (true) {
     // Принятие нового подключения
     sockaddr_in cli{};
     socklen_t clilen = sizeof(cli);
     int sock = accept(server_sock, reinterpret_cast<sockaddr *>(&cli), &clilen);
-    if (sock < 0) continue; // Игнорируем ошибки accept
-
+    if (sock < 0) continue;
+    
     // Каждое подключение обрабатываем в отдельном потоке
     std::thread([this, sock]() {
       process_request(sock);        // Обработка запроса
       detail::close_socket(sock);   // Закрытие соединения
-    }).detach(); // Поток работает независимо
+    }).detach();
   }
   return true;
 }
 
 // Обработка одного HTTP-запроса
 inline bool Server::process_request(int sock) {
-  // Буфер для чтения данных (8KB)
+  // Буфер для чтения (8KB)
   std::array<char, 8192> buf{};
   std::string header;
   
@@ -243,13 +274,13 @@ inline bool Server::process_request(int sock) {
   if (nread <= 0) return false;
   header.append(buf.data(), static_cast<size_t>(nread));
 
-  // Поиск конца заголовков HTTP (\r\n\r\n)
+  // Поиск конца заголовков (\r\n\r\n)
   auto pos = header.find("\r\n\r\n");
   if (pos == std::string::npos) return false;
 
   // Разделение на заголовки и тело
-  std::string header_part = header.substr(0, pos + 2); // +2 чтобы включить \r\n
-  std::string body_part = header.substr(pos + 4);      // Тело после \r\n\r\n
+  std::string header_part = header.substr(0, pos + 2);
+  std::string body_part = header.substr(pos + 4);
 
   // Парсинг HTTP-запроса
   std::istringstream hstream(header_part);
@@ -257,11 +288,11 @@ inline bool Server::process_request(int sock) {
   if (!read_request_line(hstream, req)) return false;
   if (!read_headers(hstream, req)) return false;
 
-  // Чтение тела запроса (если указан Content-Length)
+  // Чтение тела запроса если есть Content-Length
   auto it = req.headers.find("Content-Length");
   if (it != req.headers.end()) {
     size_t len = static_cast<size_t>(std::stoi(it->second));
-    // Добираем тело, если оно пришло не полностью
+    // Добираем тело если пришло не полностью
     if (body_part.size() < len) {
       size_t remain = len - body_part.size();
       std::string extra;
@@ -285,14 +316,14 @@ inline bool Server::process_request(int sock) {
   return true;
 }
 
-// Чтение первой строки запроса: "GET /path HTTP/1.1"
+// Чтение первой строки запроса ("GET /path HTTP/1.1")
 inline bool Server::read_request_line(std::istream &strm, Request &req) {
   std::string line;
   if (!std::getline(strm, line)) return false;
-  if (!line.empty() && line.back() == '\r') line.pop_back(); // Убираем \r
+  if (!line.empty() && line.back() == '\r') line.pop_back();
   
   std::istringstream ls(line);
-  ls >> req.method >> req.path; // Разделяем на метод и путь
+  ls >> req.method >> req.path; // Разделяем метод и путь
   return true;
 }
 
@@ -316,29 +347,29 @@ inline bool Server::read_headers(std::istream &strm, Request &req) {
   if (req.headers.find("Cookie") != req.headers.end()) {
     std::string c = req.headers["Cookie"];
     std::vector<std::string> pairs;
-    detail::split(c, pairs, ';'); // Разделяем по точкам с запятой
+    detail::split(c, pairs, ';');
     for (auto &p : pairs) {
       auto eq = p.find('=');
       if (eq != std::string::npos) {
         auto key = detail::trim(p.substr(0, eq));
         auto val = detail::trim(p.substr(eq + 1));
-        req.cookies[key] = val; // Сохраняем в отдельный словарь
+        req.cookies[key] = val;
       }
     }
   }
   
-  // Парсинг query-параметров из URL (?key1=value1&key2=value2)
+  // Парсинг query-параметров из URL
   auto qpos = req.path.find('?');
   if (qpos != std::string::npos) {
     std::string query = req.path.substr(qpos + 1);
-    req.path = req.path.substr(0, qpos); // Оставляем только путь без параметров
+    req.path = req.path.substr(0, qpos); // Оставляем только путь
     
     std::vector<std::string> pairs;
-    detail::split(query, pairs, '&'); // Разделяем по &
+    detail::split(query, pairs, '&');
     for (auto &p : pairs) {
       auto eq = p.find('=');
       if (eq != std::string::npos) {
-        // Декодируем URL-кодированные значения (%20 → пробел)
+        // Декодируем URL-кодированные значения
         auto key = detail::url_decode(p.substr(0, eq));
         auto val = detail::url_decode(p.substr(eq + 1));
         req.params.emplace(std::move(key), std::move(val));
@@ -348,7 +379,7 @@ inline bool Server::read_headers(std::istream &strm, Request &req) {
   return true;
 }
 
-// Маршрутизация запроса к соответствующему обработчику
+// Маршрутизация запроса
 inline bool Server::handle_request(const Request &req, Response &res) {
   // Сначала проверяем статические файлы
   if (req.method == "GET" && handle_file_request(req, res)) return true;
@@ -398,7 +429,7 @@ inline bool Server::handle_file_request(const Request &req, Response &res) {
     file_path = base + path.substr(mount_path_.size());
   }
   
-  // Открываем файл для чтения в бинарном режиме
+  // Открываем файл для чтения
   FILE *fp = fopen(file_path.c_str(), "rb");
   if (!fp) return false;
   
@@ -407,10 +438,12 @@ inline bool Server::handle_file_request(const Request &req, Response &res) {
   long len = ftell(fp);
   fseek(fp, 0, SEEK_SET);
   
-  // Читаем всё содержимое файла
+  // Читаем содержимое файла
   std::string content;
   content.resize(len);
-  fread(&content[0], 1, len, fp);
+  size_t read = fread(&content[0], 1, len, fp);
+  (void)read; // Подавление предупреждения о неиспользованной переменной
+  
   fclose(fp);
   
   // Определяем Content-Type по расширению файла
@@ -427,7 +460,7 @@ inline bool Server::handle_file_request(const Request &req, Response &res) {
 inline void Server::write_response(int sock, const Response &res) {
   std::stringstream ss;
   
-  // Статусная строка: "HTTP/1.1 200 OK"
+  // Статусная строка
   ss << "HTTP/1.1 " << res.status << " \r\n";
   
   // Заголовки ответа
@@ -445,10 +478,10 @@ inline void Server::write_response(int sock, const Response &res) {
   // Конец заголовков
   ss << "\r\n";
   
-  // Тело ответа (если есть)
+  // Тело ответа
   if (!res.body.empty()) ss << res.body;
   
-  // Отправка данных клиенту
+  // Отправка данных
   auto data = ss.str();
   send(sock, data.c_str(), data.size(), 0);
 }

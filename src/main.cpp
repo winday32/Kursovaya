@@ -13,10 +13,10 @@
 #include <vector>
 
 #include <openssl/sha.h>     // Для хэширования паролей
-#include <libpq-fe.h>        // Клиентская библиотека PostgreSQL
+#include <libpq-fe.h>        // Клиент PostgreSQL
 
 #include "../external/httplib.h"  // HTTP-сервер
-#include <nlohmann/json.hpp>      // Библиотека для работы с JSON
+#include <nlohmann/json.hpp>      // Работа с JSON
 
 using json = nlohmann::json;
 
@@ -65,7 +65,7 @@ std::string sha256_hex(const std::string& data) {
     return out;
 }
 
-// Генерация случайной строки в hex-формате
+// Генерация случайной hex-строки (для сессий и salt)
 std::string random_hex(size_t bytes_len = 16) {
     std::random_device rd;
     std::mt19937 rng(rd());
@@ -81,7 +81,7 @@ std::string random_hex(size_t bytes_len = 16) {
     return out;
 }
 
-// Хэширование пароля с солью (формат: SHA256(salt + password))
+// Хэширование пароля с солью
 std::string hash_password(const std::string& password, const std::string& salt_hex) {
     return sha256_hex(salt_hex + password);
 }
@@ -108,7 +108,7 @@ public:
     // Создание новой сессии
     std::string create_session(int user_id, const std::string& role) {
         std::lock_guard<std::mutex> lock(mu_);
-        std::string token = random_hex(24); // 24 байта = 48 hex-символов
+        std::string token = random_hex(24); // 48 символов
         sessions_[token] = SessionInfo{user_id, role, std::chrono::steady_clock::now()};
         return token;
     }
@@ -117,7 +117,7 @@ public:
     std::optional<SessionInfo> get(const std::string& token) {
         std::lock_guard<std::mutex> lock(mu_);
         auto it = sessions_.find(token);
-        if (it == sessions.end()) return std::nullopt;
+        if (it == sessions_.end()) return std::nullopt; // Сессия не найдена
         return it->second;
     }
 
@@ -129,10 +129,10 @@ public:
 
 private:
     std::unordered_map<std::string, SessionInfo> sessions_;
-    std::mutex mu_;
+    std::mutex mu_; // Для потокобезопасности
 };
 
-// Безопасное выполнение SQL-запроса с параметрами (защита от SQL-инъекций)
+// Безопасное выполнение SQL-запроса с параметрами
 PGresult* exec_params(PGconn* conn, const std::string& query,
                      const std::vector<std::string>& params) {
     std::vector<const char*> values;
@@ -146,7 +146,7 @@ PGresult* exec_params(PGconn* conn, const std::string& query,
         lengths.push_back(static_cast<int>(p.size()));
         formats.push_back(0);
     }
-    // PQexecParams автоматически экранирует параметры
+    // PQexecParams автоматически экранирует параметры (защита от SQL-инъекций)
     PGresult* res = PQexecParams(conn, query.c_str(),
                                  static_cast<int>(params.size()),
                                  nullptr, values.data(), lengths.data(),
@@ -159,7 +159,7 @@ PGresult* exec_params(PGconn* conn, const std::string& query,
     return res;
 }
 
-// Структура для данных пользователя из БД
+// Структура данных пользователя
 struct UserRecord {
     int id;
     std::string login;
@@ -185,7 +185,7 @@ std::optional<UserRecord> find_user(PGconn* conn, const std::string& login) {
     return u;
 }
 
-// Конвертация строки результата SQL в JSON объект
+// Конвертация строки результата SQL в JSON
 json car_row_to_json(PGresult* res, int row) {
     json obj;
     obj["id"] = std::stoi(PQgetvalue(res, row, 0));
@@ -196,7 +196,7 @@ json car_row_to_json(PGresult* res, int row) {
     obj["year"] = std::stoi(PQgetvalue(res, row, 5));
     obj["price"] = std::stod(PQgetvalue(res, row, 6));
     obj["vin"] = PQgetvalue(res, row, 7);
-    obj["available"] = std::string(PQgetvalue(res, row, 8)) == "t"; // PostgreSQL bool → string
+    obj["available"] = std::string(PQgetvalue(res, row, 8)) == "t"; // PostgreSQL bool → "t"/"f"
     return obj;
 }
 
@@ -231,9 +231,7 @@ int main() {
     // Раздача статических файлов (frontend)
     server.set_mount_point("/", "./public");
 
-    // 4. РЕГИСТРАЦИЯ API-ЭНДПОИНТОВ
-
-    // 4.1 Аутентификация
+    // 4.1 Эндпоинт для входа в систему
     server.Post("/api/login", [&](const httplib::Request& req, httplib::Response& res) {
         try {
             auto body = json::parse(req.body);
@@ -270,7 +268,7 @@ int main() {
         }
     });
 
-    // 4.2 Выход из системы
+    // 4.2 Эндпоинт для выхода из системы
     server.Post("/api/logout", [&](const httplib::Request& req, httplib::Response& res) {
         std::string token = extract_session_token(req);
         if (!token.empty()) sessions.remove(token);
@@ -298,10 +296,11 @@ int main() {
         auto s = require_auth(req, res);
         if (!s) return;
 
-        // Динамическое построение SQL-запроса на основе параметров
+        // Динамическое построение SQL-запроса на основе фильтров
         std::vector<std::string> clauses;
         std::vector<std::string> params;
 
+        // Добавляем фильтры если они указаны
         if (req.has_param("country")) {
             clauses.push_back("country ILIKE $" + std::to_string(params.size() + 1));
             params.push_back("%" + req.get_param_value("country") + "%");
@@ -324,7 +323,7 @@ int main() {
             params.push_back((v == "true" || v == "1") ? "true" : "false");
         }
 
-        // Сборка финального запроса
+        // Сборка финального SQL-запроса
         std::string query = "SELECT id, name, brand, model, country, year, price, vin, available FROM cars";
         if (!clauses.empty()) {
             query += " WHERE " + clauses[0];
@@ -333,13 +332,15 @@ int main() {
             }
         }
 
-        // Выполнение запроса и преобразование в JSON
+        // Выполнение запроса
         PGconn* conn = PQconnectdb(conninfo.c_str());
         if (PQstatus(conn) != CONNECTION_OK) {
             PQfinish(conn);
             return send_json(res, 500, {{"error", "Нет соединения с БД"}});
         }
         PGresult* dbres = exec_params(conn, query, params);
+        
+        // Конвертация результатов в JSON
         int rows = PQntuples(dbres);
         json arr = json::array();
         for (int i = 0; i < rows; ++i) {
@@ -380,7 +381,7 @@ int main() {
         auto s = require_auth(req, res);
         if (!s) return;
         
-        // Проверка прав (только admin и lead)
+        // Проверка прав доступа
         if (s->role != "admin" && s->role != "lead") {
             return send_json(res, 403, {{"error", "Недостаточно прав"}});
         }
@@ -435,7 +436,7 @@ int main() {
                 PQfinish(conn);
                 return send_json(res, 201, {{"ok", true}}); // 201 Created
             } else {
-                // Обновление существующего
+                // Обновление существующего автомобиля
                 exec_params(conn,
                     "UPDATE cars SET name=$1, brand=$2, model=$3, country=$4, year=$5, price=$6, vin=$7, available=$8 "
                     "WHERE id=$9",
@@ -456,7 +457,7 @@ int main() {
         } catch (const std::exception& ex) {
             PQfinish(conn);
             std::string err = ex.what();
-            // Обработка уникальности VIN
+            // Обработка нарушения уникальности VIN
             if (err.find("duplicate key") != std::string::npos) {
                 return send_json(res, 409, {{"error", "VIN должен быть уникальным"}});
             }
@@ -493,7 +494,7 @@ int main() {
         return send_json(res, 200, {{"ok", true}});
     });
 
-    // 5. Health check (для мониторинга)
+    // 5. Health check эндпоинт
     server.Get("/api/health", [&](const httplib::Request&, httplib::Response& res) {
         send_json(res, 200, {{"status", "ok"}});
     });
